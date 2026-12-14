@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { Panel } from "@/components/comic/Panel";
 import type { AssignmentPriority, AssignmentRecord, AssignmentStatus } from "@/lib/assignments";
 import { daysUntilDate, toLocalYyyyMmDd } from "@/lib/dates";
@@ -32,6 +33,11 @@ export default function AssignmentsPage() {
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDueDate, setEditDueDate] = useState("");
+  const [editPriority, setEditPriority] = useState<AssignmentPriority>("medium");
+  const [editNotes, setEditNotes] = useState("");
 
   useEffect(() => {
     let ignore = false;
@@ -107,6 +113,38 @@ export default function AssignmentsPage() {
   async function deleteAssignment(id: string) {
     setAssignments((prev) => prev.filter((a) => a.id !== id));
     await fetch(`/api/assignments?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  function startEdit(item: AssignmentRecord) {
+    setEditingId(item.id);
+    setEditTitle(item.title);
+    setEditDueDate(item.dueDate);
+    setEditPriority(item.priority);
+    setEditNotes(item.notes || "");
+  }
+
+  async function saveEdit(e: React.FormEvent, id: string) {
+    e.preventDefault();
+    const res = await fetch("/api/assignments", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id,
+        title: editTitle,
+        dueDate: editDueDate,
+        priority: editPriority,
+        notes: editNotes,
+      }),
+    });
+    const data = (await res.json()) as { assignment?: AssignmentRecord };
+    if (res.ok && data.assignment) {
+      setAssignments((prev) =>
+        prev
+          .map((a) => (a.id === id ? data.assignment! : a))
+          .sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
+      );
+      setEditingId(null);
+    }
   }
 
   const today = toLocalYyyyMmDd(new Date());
@@ -344,9 +382,62 @@ export default function AssignmentsPage() {
                   {item.notes && (
                     <p className="font-body-md text-sm text-on-surface-variant">{item.notes}</p>
                   )}
+                  {editingId === item.id && (
+                    <form onSubmit={(e) => void saveEdit(e, item.id)} className="mt-3 pt-3 border-t-2 border-black-border grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                      <input
+                        required
+                        value={editTitle}
+                        onChange={(e) => setEditTitle(e.target.value)}
+                        className="sm:col-span-5 border-2 border-black-border px-2 py-1 text-sm font-bold bg-surface"
+                      />
+                      <input
+                        type="date"
+                        required
+                        value={editDueDate}
+                        onChange={(e) => setEditDueDate(e.target.value)}
+                        className="sm:col-span-3 border-2 border-black-border px-2 py-1 text-xs font-bold bg-surface"
+                      />
+                      <select
+                        value={editPriority}
+                        onChange={(e) => setEditPriority(e.target.value as AssignmentPriority)}
+                        className="sm:col-span-2 border-2 border-black-border px-2 py-1 text-xs font-bold uppercase bg-surface"
+                      >
+                        <option value="low">Low</option>
+                        <option value="medium">Medium</option>
+                        <option value="high">High</option>
+                      </select>
+                      <div className="sm:col-span-2 flex gap-1">
+                        <button type="submit" className="bg-secondary text-white px-2.5 py-1 border-2 border-black-border font-label-mono text-xs font-bold uppercase">
+                          Save
+                        </button>
+                        <button type="button" onClick={() => setEditingId(null)} className="bg-surface px-2 py-1 border-2 border-black-border font-label-mono text-xs font-bold">
+                          ✕
+                        </button>
+                      </div>
+                      <input
+                        value={editNotes}
+                        onChange={(e) => setEditNotes(e.target.value)}
+                        placeholder="Notes..."
+                        className="sm:col-span-12 border-2 border-black-border px-2 py-1 text-xs bg-surface"
+                      />
+                    </form>
+                  )}
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <Link
+                    href={`/pomodoro?notebookId=${encodeURIComponent(item.notebookId || "")}&subject=${encodeURIComponent(item.course)}&task=${encodeURIComponent(item.title)}`}
+                    className="border-2 border-black-border bg-pow text-white px-2.5 py-1.5 font-label-mono text-xs uppercase font-bold"
+                  >
+                    Focus →
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => (editingId === item.id ? setEditingId(null) : startEdit(item))}
+                    className="border-2 border-black-border bg-surface text-on-surface px-2.5 py-1.5 font-label-mono text-xs uppercase font-bold hover:bg-zap hover:text-[#141414]"
+                  >
+                    Edit
+                  </button>
                   <select
                     aria-label={`Status for ${item.title}`}
                     value={item.status}

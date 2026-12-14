@@ -114,7 +114,7 @@ export default async function Home() {
             <div className="absolute -top-6 -left-6 w-20 h-20 bg-tertiary-fixed rounded-full border-4 border-black-border -z-10" />
             <div className="absolute -bottom-6 -right-6 w-28 h-28 bg-primary-fixed border-4 border-black-border transform rotate-12 -z-10" />
 
-            <span className="inline-block bg-zap text-ink font-label-mono text-xs font-bold uppercase px-3 py-1 border-2 border-black-border mb-4">
+            <span className="inline-block bg-zap text-[#141414] font-label-mono text-xs font-bold uppercase px-3 py-1 border-2 border-black-border mb-4">
               All-In-One Student Operating System
             </span>
 
@@ -139,7 +139,7 @@ export default async function Home() {
                   </Link>
                   <Link
                     href="/notebooks/new"
-                    className="bg-zap text-ink border-4 border-black-border brutal-shadow font-headline-md text-headline-md px-8 py-4 uppercase tracking-wider hover:-rotate-1 hover:scale-105 transition-transform"
+                    className="bg-zap text-[#141414] border-4 border-black-border brutal-shadow font-headline-md text-headline-md px-8 py-4 uppercase tracking-wider hover:-rotate-1 hover:scale-105 transition-transform"
                   >
                     + NEW STUDY PLAN
                   </Link>

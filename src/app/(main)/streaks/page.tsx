@@ -13,6 +13,7 @@ interface StreaksStats {
   total28DayMinutes: number;
   avgQuizAccuracy: number | null;
   quizCount: number;
+  dailyGoalMinutes?: number;
 }
 
 interface SubjectBreakdownItem {
@@ -25,12 +26,34 @@ export default function StreaksPage() {
   const [heatmap, setHeatmap] = useState<Record<string, number>>({});
   const [subjectBreakdown, setSubjectBreakdown] = useState<SubjectBreakdownItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [restoreMsg, setRestoreMsg] = useState("");
+
+  const fetchStats = async () => {
+    try {
+      const res = await fetch("/api/streaks");
+      if (res.ok) {
+        const data = (await res.json()) as {
+          stats?: StreaksStats;
+          heatmap?: Record<string, number>;
+          subjectBreakdown?: SubjectBreakdownItem[];
+        };
+        if (data.stats) setStats(data.stats);
+        if (data.heatmap) setHeatmap(data.heatmap);
+        if (data.subjectBreakdown) setSubjectBreakdown(data.subjectBreakdown);
+      }
+    } catch (err) {
+      console.error("Failed to fetch streaks", err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    async function fetchStats() {
+    let ignore = false;
+    async function init() {
       try {
         const res = await fetch("/api/streaks");
-        if (res.ok) {
+        if (res.ok && !ignore) {
           const data = (await res.json()) as {
             stats?: StreaksStats;
             heatmap?: Record<string, number>;
@@ -43,11 +66,45 @@ export default function StreaksPage() {
       } catch (err) {
         console.error("Failed to fetch streaks", err);
       } finally {
-        setLoading(false);
+        if (!ignore) setLoading(false);
       }
     }
-    void fetchStats();
+    void init();
+    return () => {
+      ignore = true;
+    };
   }, []);
+
+  async function handleRestoreBackup(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setRestoreMsg("");
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as unknown;
+      const res = await fetch("/api/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(parsed),
+      });
+      const data = (await res.json()) as {
+        imported?: { notebooks: number; flashcards: number; assignments: number; gradeCourses: number };
+        error?: string;
+      };
+      if (res.ok && data.imported) {
+        setRestoreMsg(
+          `Restored ${data.imported.notebooks} plans, ${data.imported.flashcards} flashcards, ${data.imported.assignments} tasks, and ${data.imported.gradeCourses} courses!`,
+        );
+        await fetchStats();
+      } else {
+        setRestoreMsg(data.error || "Invalid backup file.");
+      }
+    } catch {
+      setRestoreMsg("Failed to parse JSON backup file.");
+    } finally {
+      e.target.value = "";
+    }
+  }
 
   const pastDays = getLocalPastDays(28);
 
@@ -74,8 +131,24 @@ export default function StreaksPage() {
             <span className="material-symbols-outlined text-base">data_object</span>
             Backup JSON
           </a>
+          <label className="cursor-pointer font-label-mono text-xs uppercase font-bold border-4 border-black-border bg-zap text-[#141414] px-4 py-2 brutal-shadow sticker-hover flex items-center gap-1.5">
+            <span className="material-symbols-outlined text-base">upload</span>
+            Restore JSON
+            <input
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => void handleRestoreBackup(e)}
+              className="hidden"
+            />
+          </label>
         </div>
       </header>
+
+      {restoreMsg && (
+        <div className="border-4 border-black-border bg-streak/25 p-3 font-label-mono text-xs font-bold uppercase">
+          {restoreMsg}
+        </div>
+      )}
 
       {loading ? (
         <Panel color="var(--paper)" className="text-center py-12">
@@ -107,7 +180,7 @@ export default function StreaksPage() {
                 <div className="flex justify-between border-b-2 border-dashed border-black-border pb-1.5">
                   <span className="uppercase">Focus Minutes</span>
                   <span className="bg-zap text-[#141414] border border-black-border px-2 py-0.5 font-label-mono text-xs">
-                    {stats?.focusMinutes || 0}m
+                    {stats?.focusMinutes || 0} / {stats?.dailyGoalMinutes || 90}m
                   </span>
                 </div>
                 <div className="flex justify-between">

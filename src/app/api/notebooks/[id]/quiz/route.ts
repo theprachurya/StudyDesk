@@ -94,8 +94,20 @@ export async function POST(
       if (missedQuestions.length === 0) {
         return NextResponse.json({ ok: true, addedCount: 0 });
       }
-      const cards = missedQuestions.map((q) => createFlashcardFromMissedQuiz(q, id, userId));
-      await db.collection<FlashcardRecord>("flashcards").insertMany(cards);
+      const flashcardsCol = db.collection<FlashcardRecord>("flashcards");
+      const existingCards = await flashcardsCol.find({ userId, notebookId: id }).toArray();
+      const existingFronts = new Set(existingCards.map((c) => c.front.trim().toLowerCase()));
+      const cards = missedQuestions
+        .map((q) => createFlashcardFromMissedQuiz(q, id, userId))
+        .filter((c) => {
+          const norm = c.front.trim().toLowerCase();
+          if (existingFronts.has(norm)) return false;
+          existingFronts.add(norm);
+          return true;
+        });
+      if (cards.length > 0) {
+        await flashcardsCol.insertMany(cards);
+      }
       return NextResponse.json({ ok: true, addedCount: cards.length });
     }
 

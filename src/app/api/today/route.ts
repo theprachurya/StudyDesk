@@ -5,6 +5,7 @@ import clientPromise from "@/lib/db";
 import { daysUntilDate, toLocalYyyyMmDd } from "@/lib/dates";
 import { seedDemoWorkspace } from "@/lib/demo-seed";
 import type { AssignmentRecord } from "@/lib/assignments";
+import { computeSemesterGpa, type GradeCourseRecord } from "@/lib/grades";
 import { blockCompletionKey, type NotebookRecord, type ScheduleBlock } from "@/lib/planner";
 import { isFlashcardDue, type FlashcardRecord } from "@/lib/sm2";
 
@@ -21,11 +22,13 @@ export async function GET() {
     const client = await clientPromise;
     const db = client.db();
 
-    const [notebooks, flashcards, assignments, studyEvents] = await Promise.all([
+    const [notebooks, flashcards, assignments, studyEvents, userDoc, gradeCourses] = await Promise.all([
       db.collection<NotebookRecord>("notebooks").find({ userId }).sort({ createdAt: -1 }).toArray(),
       db.collection<FlashcardRecord>("flashcards").find({ userId }).toArray(),
       db.collection<AssignmentRecord>("assignments").find({ userId }).sort({ dueDate: 1 }).toArray(),
       db.collection<{ userId: string; date: string; durationMinutes?: number; type?: string }>("studyEvents").find({ userId, type: "focus" }).toArray(),
+      db.collection<{ _id?: string; preferences?: { dailyGoalMinutes?: number } }>("users").findOne({ _id: userId }),
+      db.collection<GradeCourseRecord>("gradeCourses").find({ userId }).toArray(),
     ]);
 
     const todayBlocks: Array<{
@@ -129,6 +132,8 @@ export async function GET() {
       cursor.setDate(cursor.getDate() - 1);
     }
     const todayMinutes = minutesByDay.get(today) || 0;
+    const dailyGoalMinutes = userDoc?.preferences?.dailyGoalMinutes ?? 90;
+    const semesterGpa = gradeCourses.length > 0 ? computeSemesterGpa(gradeCourses) : null;
 
     return NextResponse.json({
       today,
@@ -141,6 +146,8 @@ export async function GET() {
       openAssignments,
       streakDays,
       todayMinutes,
+      dailyGoalMinutes,
+      semesterGpa,
     });
   } catch (err) {
     console.error("Today GET error:", err);

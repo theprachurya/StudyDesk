@@ -124,7 +124,7 @@ export async function PATCH(req: NextRequest) {
     const client = await clientPromise;
     const col = client.db().collection<AssignmentRecord>("assignments");
     const res = await col.updateOne({ userId, id }, { $set: updates });
-    if (res.modifiedCount === 0) {
+    if (res.matchedCount === 0) {
       return NextResponse.json({ error: "Assignment not found" }, { status: 404 });
     }
 

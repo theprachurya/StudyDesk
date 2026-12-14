@@ -70,6 +70,7 @@ function DeepFocusContent() {
       if (stopwatchRef.current) clearInterval(stopwatchRef.current);
       setStopwatchActive(false);
     } else {
+      setLoggedFeedback("");
       setStopwatchActive(true);
       stopwatchRef.current = setInterval(() => {
         setStopwatchTime((t) => t + 1);
@@ -85,20 +86,26 @@ function DeepFocusContent() {
 
   const logStopwatchSession = async () => {
     const mins = Math.max(1, Math.round(stopwatchTime / 60));
-    const res = await fetch("/api/pomodoro", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        notebookId: linkedNotebookId || undefined,
-        subject: linkedSubject || "General Focus",
-        durationMinutes: mins,
-        mode: "focus",
-        completed: true,
-      }),
-    });
-    if (res.ok) {
-      setLoggedFeedback(`Logged ${mins}m focus session for ${linkedSubject}!`);
-      resetStopwatch();
+    try {
+      const res = await fetch("/api/pomodoro", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          notebookId: linkedNotebookId || undefined,
+          subject: linkedSubject || "General Focus",
+          durationMinutes: mins,
+          mode: "focus",
+          completed: true,
+        }),
+      });
+      if (res.ok) {
+        setLoggedFeedback(`Logged ${mins}m focus session for ${linkedSubject}!`);
+        resetStopwatch();
+      } else {
+        setLoggedFeedback("Could not log session. Please check your login.");
+      }
+    } catch {
+      setLoggedFeedback("Network error logging focus session.");
     }
   };
 
@@ -213,6 +220,7 @@ function DeepFocusContent() {
         <div className="flex flex-col items-center gap-6 w-full max-w-lg">
           <div className="flex flex-wrap justify-center gap-3">
             {[
+              { mins: 90, type: "focus" as const, label: "90m Deep" },
               { mins: 50, type: "focus" as const, label: "50m Focus" },
               { mins: 25, type: "focus" as const, label: "25m Focus" },
               { mins: 5, type: "break" as const, label: "5m Break" },

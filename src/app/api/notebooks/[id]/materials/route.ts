@@ -198,7 +198,9 @@ export async function DELETE(
   try {
     const client = await clientPromise;
     const db = client.db();
-    await db.collection<MaterialRecord>("studyMaterials").deleteOne({
+    const matCol = db.collection<MaterialRecord>("studyMaterials");
+    const target = await matCol.findOne({ userId, notebookId: id, id: materialId });
+    await matCol.deleteOne({
       userId,
       notebookId: id,
       id: materialId,
@@ -208,6 +210,21 @@ export async function DELETE(
       notebookId: id,
       materialId,
     });
+
+    if (target?.filename) {
+      const nbCol = db.collection<NotebookRecord>("notebooks");
+      const notebook = await nbCol.findOne(buildNotebookIdQuery(userId, id));
+      if (notebook?.sourceNotes) {
+        const marker = `[${target.filename}]`;
+        const sections = notebook.sourceNotes.split(/\n\n(?=\[[^\]]+\]\n)/);
+        const remaining = sections.filter((s) => !s.startsWith(`${marker}\n`)).join("\n\n").trim();
+        if (remaining !== notebook.sourceNotes) {
+          await nbCol.updateOne(buildNotebookIdQuery(userId, id), {
+            $set: { sourceNotes: remaining },
+          });
+        }
+      }
+    }
 
     return NextResponse.json({ ok: true });
   } catch (err) {

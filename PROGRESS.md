@@ -16,7 +16,7 @@
 - [ ] Smoke-test real Gemini API generation & MongoDB Atlas persistence on deployed Vercel instance.
 
 ## Verification
-- [x] `npm test` — 17 unit tests across 5 suites (`db`, `materials-quiz-grades`, `planner`, `sm2`, `topics`) pass.
+- [x] `npm test` — 19 unit tests across 5 suites (`db`, `materials-quiz-grades`, `planner`, `sm2`, `topics`) pass.
 - [x] `npm run lint` — 0 ESLint errors.
 - [x] `npm run build` — compiles cleanly across all 31 App Router pages/API routes.
 - [x] Headless Chromium E2E UI walk across all 16 routes + interactive flows passes with 0 console/runtime/network errors.

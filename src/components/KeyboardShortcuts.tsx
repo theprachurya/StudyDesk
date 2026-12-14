@@ -12,6 +12,7 @@ interface SearchNotebookItem {
 
 const QUICK_ROUTES = [
   { label: "Today Command Center", href: "/today", tag: "DASHBOARD" },
+  { label: "Daily SM-2 Review Queue", href: "/review", tag: "RECALL" },
   { label: "Assignments & Deadlines", href: "/assignments", tag: "TASKS" },
   { label: "Grades & GPA Predictor", href: "/grades", tag: "GPA" },
   { label: "Study Plans Library", href: "/notebooks", tag: "PLANS" },

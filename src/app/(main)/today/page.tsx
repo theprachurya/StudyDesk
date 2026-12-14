@@ -34,6 +34,13 @@ interface TodayPayload {
   openAssignments: AssignmentRecord[];
   streakDays: number;
   todayMinutes: number;
+  dailyGoalMinutes?: number;
+  semesterGpa?: {
+    gpa4: number;
+    cgpa10: number;
+    totalCredits: number;
+    gradedCredits: number;
+  } | null;
 }
 
 export default function TodayCommandCenterPage() {
@@ -150,6 +157,14 @@ export default function TodayCommandCenterPage() {
           </h1>
         </div>
         <div className="flex flex-wrap gap-3">
+          {data.totalDueFlashcards > 0 && (
+            <Link
+              href="/review"
+              className="bg-zap text-[#141414] font-headline-md px-5 py-2.5 border-4 border-black-border brutal-shadow sticker-hover uppercase -skew-x-2"
+            >
+              ⚡ Review All Due ({data.totalDueFlashcards})
+            </Link>
+          )}
           <Link
             href="/notebooks/new"
             className="bg-pow text-white font-headline-md px-5 py-2.5 border-4 border-black-border brutal-shadow sticker-hover uppercase -skew-x-2"
@@ -204,7 +219,11 @@ export default function TodayCommandCenterPage() {
         <Panel color="var(--paper)" className="p-4">
           <div className="font-label-mono text-xs uppercase text-on-surface-variant">Due Flashcards</div>
           <div className="font-display-xl text-3xl text-secondary mt-1">{data.totalDueFlashcards}</div>
-          <div className="font-label-mono text-xs text-on-surface-variant mt-1">SM-2 cards ready now</div>
+          <div className="font-label-mono text-xs text-on-surface-variant mt-1">
+            <Link href="/review" className="underline text-primary font-bold">
+              Drill All Due →
+            </Link>
+          </div>
         </Panel>
 
         <Panel color="var(--paper)" className="p-4">
@@ -216,11 +235,25 @@ export default function TodayCommandCenterPage() {
         </Panel>
 
         <Panel color="var(--paper)" className="p-4">
-          <div className="font-label-mono text-xs uppercase text-on-surface-variant">Study Streak</div>
-          <div className="font-display-xl text-3xl text-streak mt-1">{data.streakDays}d</div>
-          <div className="font-label-mono text-xs text-on-surface-variant mt-1">
-            {data.todayMinutes} mins focused today
+          <div className="font-label-mono text-xs uppercase text-on-surface-variant">
+            Daily Goal ({data.todayMinutes}/{data.dailyGoalMinutes ?? 90}m)
           </div>
+          <div className="font-display-xl text-3xl text-streak mt-1">{data.streakDays}d</div>
+          <div className="h-2.5 w-full bg-background border-2 border-black-border mt-1.5">
+            <div
+              className="h-full bg-streak transition-all"
+              style={{
+                width: `${Math.min(100, Math.round((data.todayMinutes / Math.max(15, data.dailyGoalMinutes ?? 90)) * 100))}%`,
+              }}
+            />
+          </div>
+          {data.semesterGpa && data.semesterGpa.gradedCredits > 0 && (
+            <div className="font-label-mono text-[11px] text-on-surface-variant mt-1">
+              <Link href="/grades" className="underline">
+                GPA {data.semesterGpa.gpa4.toFixed(2)} · CGPA {data.semesterGpa.cgpa10.toFixed(2)}
+              </Link>
+            </div>
+          )}
         </Panel>
       </div>
 

@@ -25,9 +25,27 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const apiKey = process.env.YOUTUBE_API_KEY;
+    const apiKey = process.env.YOUTUBE_API_KEY?.trim();
     if (!apiKey) {
-      return NextResponse.json({ error: "YouTube API key not configured" }, { status: 500 });
+      return NextResponse.json({
+        configured: false,
+        videos: [],
+        message: "YOUTUBE_API_KEY is not configured on this server. Use the curated search links below to jump directly to lectures.",
+        curatedSearches: [
+          {
+            label: `${topic} — University Lectures & Tutorials`,
+            url: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${topic} university lecture tutorial`)}`,
+          },
+          {
+            label: `${topic} — MIT OpenCourseWare / Khan Academy`,
+            url: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${topic} MIT OpenCourseWare Khan Academy`)}`,
+          },
+          {
+            label: `${topic} — Visual Intuition & Worked Examples`,
+            url: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${topic} visual explanation examples`)}`,
+          },
+        ],
+      });
     }
 
     const res = await fetch(
@@ -37,7 +55,17 @@ export async function GET(req: NextRequest) {
 
     if (data.error || !Array.isArray(data.items)) {
       console.error("YouTube API error:", data.error);
-      return NextResponse.json({ error: "YouTube API error" }, { status: 500 });
+      return NextResponse.json({
+        configured: true,
+        videos: [],
+        message: "YouTube API quota or request failed — try the direct search links below.",
+        curatedSearches: [
+          {
+            label: `${topic} — YouTube Search`,
+            url: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${topic} lecture tutorial`)}`,
+          },
+        ],
+      });
     }
 
     const videos = data.items.map((item) => ({
@@ -47,7 +75,7 @@ export async function GET(req: NextRequest) {
       thumbnail: item.snippet.thumbnails.high.url,
     }));
 
-    return NextResponse.json({ videos });
+    return NextResponse.json({ configured: true, videos });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to load videos";
     console.error("Videos GET Error:", error);

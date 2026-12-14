@@ -62,11 +62,22 @@ export default function SettingsPage() {
     void fetchSettings();
   }, []);
 
+  const objectUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+    };
+  }, []);
+
   const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
+      if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+      const nextUrl = URL.createObjectURL(file);
+      objectUrlRef.current = nextUrl;
       setAvatarFile(file);
-      setAvatarUrl(URL.createObjectURL(file));
+      setAvatarUrl(nextUrl);
     }
   };
 

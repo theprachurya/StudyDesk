@@ -95,7 +95,70 @@ export function generateFallbackQuiz(
     });
   });
 
-  // 2. Build questions from existing flashcards if needed
+  // 2. Build cloze / key-sentence recall questions directly from prose in notes/chunks
+  const sentences = combinedText
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.replace(/^[-*•#\d.)]+\s*/, "").trim())
+    .filter((s) => s.length >= 35 && s.length <= 220 && !s.includes("?") && !/^http/i.test(s));
+
+  const seenCloze = new Set<string>();
+  const sentenceKeywords: Array<{ sentence: string; keyword: string; masked: string }> = [];
+  for (const sent of sentences) {
+    const words = sent
+      .replace(/[^A-Za-z0-9\s-]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 6 && !/^(because|through|between|during|before|within|without|however|therefore|example)$/i.test(w));
+    if (words.length === 0) continue;
+    // Prefer capitalized or technical longest word
+    const keyword = [...words].sort((a, b) => {
+      const aCap = /^[A-Z]/.test(a) ? 3 : 0;
+      const bCap = /^[A-Z]/.test(b) ? 3 : 0;
+      return b.length + bCap - (a.length + aCap);
+    })[0];
+    const key = keyword.toLowerCase();
+    if (seenCloze.has(key) || termPairs.some((tp) => tp.term.toLowerCase() === key)) continue;
+    seenCloze.add(key);
+    const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const masked = sent.replace(new RegExp(`\\b${escaped}\\b`), "________");
+    if (masked !== sent) {
+      sentenceKeywords.push({ sentence: sent, keyword, masked });
+    }
+  }
+
+  const clozePool = sentenceKeywords.map((item) => item.keyword);
+  const fallbackTerms = [
+    ...termPairs.map((tp) => tp.term),
+    ...Object.values(notebook.topicsBySubject || {}).flat(),
+    "Concurrency",
+    "Convergence",
+    "Invariant",
+    "Normalization",
+  ];
+
+  sentenceKeywords.forEach((item, idx) => {
+    if (questions.length >= count) return;
+    const subj = activeSubjects[idx % activeSubjects.length];
+    const distractors = [...clozePool, ...fallbackTerms]
+      .filter((w) => w.toLowerCase() !== item.keyword.toLowerCase())
+      .filter((w, i, arr) => arr.findIndex((x) => x.toLowerCase() === w.toLowerCase()) === i)
+      .slice(0, 3);
+    while (distractors.length < 3) {
+      distractors.push(`Concept ${distractors.length + 1}`);
+    }
+    const rawOptions = [item.keyword, ...distractors];
+    const rotated = rotateArray(rawOptions, idx + 1);
+    questions.push({
+      id: `q_cloze_${idx}_${crypto.randomUUID().slice(0, 6)}`,
+      subject: subj,
+      type: "mcq",
+      prompt: `Fill in the missing term from your notes: "${item.masked}"`,
+      options: rotated,
+      correctIndex: rotated.indexOf(item.keyword),
+      explanation: `From your course material: "${item.sentence}"`,
+    });
+  });
+
+  // 3. Build questions from existing flashcards if needed
   const relevantCards = flashcards.filter(
     (c) => !targetSubject || c.subject.toLowerCase() === targetSubject.toLowerCase(),
   );
@@ -121,52 +184,39 @@ export function generateFallbackQuiz(
     });
   });
 
-  // 3. Build structured conceptual / True-False questions from topicsBySubject
+  // 4. Build topic-based self-check questions from topicsBySubject
   let topicCounter = 0;
   for (const subj of activeSubjects) {
     const topics = notebook.topicsBySubject?.[subj] || [];
     for (const topic of topics) {
       if (questions.length >= count) break;
-      const isTrueStmt = topicCounter % 2 === 0;
-      if (isTrueStmt) {
-        questions.push({
-          id: `q_top_${topicCounter}_${crypto.randomUUID().slice(0, 6)}`,
-          subject: subj,
-          type: "true_false",
-          prompt: `True or False: Active recall and spaced practice on "${topic}" improve long-term exam retention in ${subj} better than passive re-reading.`,
-          options: ["True", "False"],
-          correctIndex: 0,
-          explanation: `True — testing yourself on ${topic} strengthens memory retrieval pathways before exams.`,
-        });
-      } else {
-        const otherTopics = topics.filter((t) => t !== topic);
-        const promptOptions = [
-          `Explain definitions, edge cases, and solve practice problems for ${topic}`,
-          `Skip ${topic} entirely during spaced review`,
-          `Memorize only the chapter title without practicing ${otherTopics[0] || "worked examples"}`,
-          `Defer all review of ${topic} until after the final assessment`,
-        ];
-        const rotated = rotateArray(promptOptions, topicCounter + 1);
-        questions.push({
-          id: `q_top_${topicCounter}_${crypto.randomUUID().slice(0, 6)}`,
-          subject: subj,
-          type: "mcq",
-          prompt: `What is the highest-yield study strategy for mastering "${topic}" in ${subj}?`,
-          options: rotated,
-          correctIndex: rotated.indexOf(promptOptions[0]),
-          explanation: `Effective mastery of ${topic} combines first-principles definitions, edge cases, and active problem solving.`,
-        });
-      }
+      const otherTopics = topics.filter((t) => t !== topic);
+      const promptOptions = [
+        `State the core definition, key invariants, and work through one example for ${topic}`,
+        `Skip ${topic} entirely during spaced review`,
+        `Memorize only the chapter title without practicing ${otherTopics[0] || "worked examples"}`,
+        `Defer all review of ${topic} until after the final assessment`,
+      ];
+      const rotated = rotateArray(promptOptions, topicCounter + 1);
+      questions.push({
+        id: `q_top_${topicCounter}_${crypto.randomUUID().slice(0, 6)}`,
+        subject: subj,
+        type: "mcq",
+        prompt: `How should you verify mastery of "${topic}" in ${subj} before an exam?`,
+        options: rotated,
+        correctIndex: rotated.indexOf(promptOptions[0]),
+        explanation: `Mastery of ${topic} requires recalling first principles, verifying edge cases, and solving problems without notes.`,
+      });
       topicCounter += 1;
     }
   }
 
-  // 4. Guarantee at least `Math.min(count, 3)` clean subject questions even on brand-new minimal notebooks
+  // 5. Guarantee at least `Math.min(count, 4)` clean subject questions even on brand-new minimal notebooks
   let padIdx = 0;
   while (questions.length < Math.min(count, 4)) {
     const subj = activeSubjects[padIdx % activeSubjects.length];
     const opts = [
-      `Break ${subj} into timed active-recall blocks paired with practice questions`,
+      `Break ${subj} into timed active-recall blocks paired with practice problems`,
       `Read notes once without testing comprehension`,
       `Cram all ${subj} chapters in a single late-night session`,
       `Ignore weak topics identified in past reviews`,

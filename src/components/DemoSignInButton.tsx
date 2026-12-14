@@ -45,7 +45,7 @@ export function DemoSignInButton({
         disabled={loading}
         className={
           className ||
-          "bg-zap text-ink border-4 border-black-border brutal-shadow font-headline-md text-headline-md px-8 py-4 uppercase tracking-wider hover:-rotate-1 hover:scale-105 transition-transform active:scale-95 disabled:opacity-60"
+          "bg-zap text-[#141414] border-4 border-black-border brutal-shadow font-headline-md text-headline-md px-8 py-4 uppercase tracking-wider hover:-rotate-1 hover:scale-105 transition-transform active:scale-95 disabled:opacity-60"
         }
       >
         {loading ? "Preparing Demo Workspace..." : label}

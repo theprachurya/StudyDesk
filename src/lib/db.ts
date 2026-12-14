@@ -31,10 +31,20 @@ interface CollectionLike<T extends Document = Document> {
     query: Query,
     update: UpdateSpec<T>,
     options?: { upsert?: boolean },
-  ): Promise<{ modifiedCount: number; upsertedId?: string }>;
-  updateMany(query: Query, update: UpdateSpec<T>): Promise<{ modifiedCount: number }>;
+  ): Promise<{ matchedCount: number; modifiedCount: number; upsertedId?: string }>;
+  updateMany(query: Query, update: UpdateSpec<T>): Promise<{ matchedCount: number; modifiedCount: number }>;
   deleteOne(query: Query): Promise<{ deletedCount: number }>;
   deleteMany(query: Query): Promise<{ deletedCount: number }>;
+}
+
+function getFieldValue(doc: Record<string, unknown>, key: string): unknown {
+  if (!key.includes(".")) return doc[key];
+  let curr: unknown = doc;
+  for (const part of key.split(".")) {
+    if (curr === null || curr === undefined || typeof curr !== "object") return undefined;
+    curr = (curr as Record<string, unknown>)[part];
+  }
+  return curr;
 }
 
 function toComparable(value: unknown): string | number {
@@ -44,9 +54,9 @@ function toComparable(value: unknown): string | number {
 }
 
 function applyUpdate<T extends Document>(doc: T, update: UpdateSpec<T>): T {
-  const next: Record<string, unknown> = { ...doc };
+  const next: Record<string, unknown> = structuredClone(doc);
   if (update.$set) {
-    Object.assign(next, update.$set);
+    Object.assign(next, structuredClone(update.$set));
   }
   if (update.$inc) {
     for (const [field, delta] of Object.entries(update.$inc)) {
@@ -88,6 +98,8 @@ class LocalCollection<T extends Document = Document> implements CollectionLike<T
         continue;
       }
 
+      const rawVal = getFieldValue(doc, key);
+
       if (
         condition &&
         typeof condition === "object" &&
@@ -96,25 +108,36 @@ class LocalCollection<T extends Document = Document> implements CollectionLike<T
         Object.keys(condition).some((k) => k.startsWith("$"))
       ) {
         const op = condition as Record<string, unknown>;
-        if ("$gte" in op && toComparable(doc[key]) < toComparable(op.$gte)) return false;
-        if ("$gt" in op && toComparable(doc[key]) <= toComparable(op.$gt)) return false;
-        if ("$lte" in op && toComparable(doc[key]) > toComparable(op.$lte)) return false;
-        if ("$lt" in op && toComparable(doc[key]) >= toComparable(op.$lt)) return false;
-        if ("$ne" in op && toComparable(doc[key]) === toComparable(op.$ne)) return false;
+        const isMissing = rawVal === undefined || rawVal === null;
+        if ("$gte" in op && (isMissing || toComparable(rawVal) < toComparable(op.$gte))) return false;
+        if ("$gt" in op && (isMissing || toComparable(rawVal) <= toComparable(op.$gt))) return false;
+        if ("$lte" in op && (isMissing || toComparable(rawVal) > toComparable(op.$lte))) return false;
+        if ("$lt" in op && (isMissing || toComparable(rawVal) >= toComparable(op.$lt))) return false;
+        if ("$ne" in op && toComparable(rawVal) === toComparable(op.$ne)) return false;
         if ("$in" in op && Array.isArray(op.$in)) {
-          const val = doc[key];
-          if (!op.$in.some((item) => item === val || String(item) === String(val))) return false;
+          const inList = op.$in as unknown[];
+          const matchesIn = Array.isArray(rawVal)
+            ? rawVal.some((elem) => inList.some((item) => item === elem || String(item) === String(elem)))
+            : inList.some((item) => item === rawVal || String(item) === String(rawVal));
+          if (!matchesIn) return false;
         }
-        if ("$eq" in op && doc[key] !== op.$eq) return false;
+        if ("$eq" in op && rawVal !== op.$eq) return false;
         if ("$exists" in op) {
-          const exists = doc[key] !== undefined;
+          const exists = rawVal !== undefined;
           if (Boolean(op.$exists) !== exists) return false;
         }
-      } else {
-        const docVal = doc[key]?.toString();
-        const queryVal = condition?.toString();
-        if (docVal !== queryVal) {
+      } else if (Array.isArray(rawVal) && !Array.isArray(condition)) {
+        const queryVal = condition === undefined || condition === null ? condition : String(condition);
+        if (!rawVal.some((item) => (item === undefined || item === null ? item === queryVal : String(item) === queryVal))) {
           return false;
+        }
+      } else {
+        if (condition === null || condition === undefined) {
+          if (rawVal !== null && rawVal !== undefined) return false;
+        } else {
+          const docVal = rawVal === null || rawVal === undefined ? undefined : String(rawVal instanceof Date ? rawVal.toISOString() : rawVal);
+          const queryVal = String(condition instanceof Date ? condition.toISOString() : condition);
+          if (docVal !== queryVal) return false;
         }
       }
     }
@@ -178,7 +201,7 @@ class LocalCollection<T extends Document = Document> implements CollectionLike<T
             return out as T;
           });
         }
-        return res;
+        return res.map((d) => structuredClone(d));
       },
     };
     return chain;
@@ -187,13 +210,13 @@ class LocalCollection<T extends Document = Document> implements CollectionLike<T
   async findOne(query: Query = {}): Promise<T | null> {
     const all = this.getDocs();
     const found = all.find((d) => this.matches(d, query));
-    return found || null;
+    return found ? structuredClone(found) : null;
   }
 
   async insertOne(doc: Partial<T>): Promise<{ insertedId: string }> {
     const all = this.getDocs();
     const id = (doc._id ? String(doc._id) : undefined) || crypto.randomUUID().replace(/-/g, "").slice(0, 24);
-    const newDoc = { ...doc, _id: id } as unknown as T;
+    const newDoc = structuredClone({ ...doc, _id: id }) as unknown as T;
     all.push(newDoc);
     this.db.save();
     return { insertedId: id };
@@ -204,7 +227,7 @@ class LocalCollection<T extends Document = Document> implements CollectionLike<T
     const insertedIds: Record<number, string> = {};
     docs.forEach((doc, idx) => {
       const id = (doc._id ? String(doc._id) : undefined) || crypto.randomUUID().replace(/-/g, "").slice(0, 24);
-      const newDoc = { ...doc, _id: id } as unknown as T;
+      const newDoc = structuredClone({ ...doc, _id: id }) as unknown as T;
       all.push(newDoc);
       insertedIds[idx] = id;
     });
@@ -216,13 +239,13 @@ class LocalCollection<T extends Document = Document> implements CollectionLike<T
     query: Query,
     update: UpdateSpec<T>,
     options?: { upsert?: boolean },
-  ): Promise<{ modifiedCount: number; upsertedId?: string }> {
+  ): Promise<{ matchedCount: number; modifiedCount: number; upsertedId?: string }> {
     const all = this.getDocs();
     const idx = all.findIndex((d) => this.matches(d, query));
     if (idx !== -1) {
       all[idx] = applyUpdate(all[idx], update);
       this.db.save();
-      return { modifiedCount: 1 };
+      return { matchedCount: 1, modifiedCount: 1 };
     }
     if (options?.upsert) {
       const base: Record<string, unknown> = {};
@@ -233,12 +256,12 @@ class LocalCollection<T extends Document = Document> implements CollectionLike<T
       }
       const created = applyUpdate(base as T, update);
       const { insertedId } = await this.insertOne(created);
-      return { modifiedCount: 0, upsertedId: insertedId };
+      return { matchedCount: 0, modifiedCount: 0, upsertedId: insertedId };
     }
-    return { modifiedCount: 0 };
+    return { matchedCount: 0, modifiedCount: 0 };
   }
 
-  async updateMany(query: Query, update: UpdateSpec<T>): Promise<{ modifiedCount: number }> {
+  async updateMany(query: Query, update: UpdateSpec<T>): Promise<{ matchedCount: number; modifiedCount: number }> {
     const all = this.getDocs();
     let count = 0;
     for (let i = 0; i < all.length; i++) {
@@ -250,7 +273,7 @@ class LocalCollection<T extends Document = Document> implements CollectionLike<T
     if (count > 0) {
       this.db.save();
     }
-    return { modifiedCount: count };
+    return { matchedCount: count, modifiedCount: count };
   }
 
   async deleteOne(query: Query): Promise<{ deletedCount: number }> {
@@ -420,24 +443,25 @@ class MongoCollection<T extends Document = Document> implements CollectionLike<T
     query: Query,
     update: UpdateSpec<T>,
     options?: { upsert?: boolean },
-  ): Promise<{ modifiedCount: number; upsertedId?: string }> {
+  ): Promise<{ matchedCount: number; modifiedCount: number; upsertedId?: string }> {
     const result = await (await this.getCollection()).updateOne(
       query as Filter<T>,
       update as UpdateFilter<T>,
       options,
     );
     return {
+      matchedCount: result.matchedCount,
       modifiedCount: result.modifiedCount,
       upsertedId: result.upsertedId ? String(result.upsertedId) : undefined,
     };
   }
 
-  async updateMany(query: Query, update: UpdateSpec<T>): Promise<{ modifiedCount: number }> {
+  async updateMany(query: Query, update: UpdateSpec<T>): Promise<{ matchedCount: number; modifiedCount: number }> {
     const result = await (await this.getCollection()).updateMany(
       query as Filter<T>,
       update as UpdateFilter<T>,
     );
-    return { modifiedCount: result.modifiedCount };
+    return { matchedCount: result.matchedCount, modifiedCount: result.modifiedCount };
   }
 
   async deleteOne(query: Query): Promise<{ deletedCount: number }> {
@@ -463,7 +487,12 @@ function getMongoClient(uri: string): Promise<MongoClient> {
     globalDBState._mongoClientPromise = new MongoClient(uri, {
       maxPoolSize: 5,
       serverSelectionTimeoutMS: 10_000,
-    }).connect();
+    })
+      .connect()
+      .catch((err) => {
+        globalDBState._mongoClientPromise = undefined;
+        throw err;
+      });
   }
   return globalDBState._mongoClientPromise;
 }

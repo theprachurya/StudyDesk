@@ -24,6 +24,11 @@ export default function QuizPage() {
   const [generating, setGenerating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [sentMissedMsg, setSentMissedMsg] = useState("");
+  const [sentMissedDone, setSentMissedDone] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [timedMode, setTimedMode] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const [expandedAttemptId, setExpandedAttemptId] = useState<string | null>(null);
 
   const loadQuizData = useCallback(async () => {
     try {
@@ -45,10 +50,20 @@ export default function QuizPage() {
     void loadQuizData();
   }, [loadQuizData]);
 
+  useEffect(() => {
+    if (!timedMode || questions.length === 0 || submittedAttempt || secondsLeft <= 0) return;
+    const t = window.setInterval(() => {
+      setSecondsLeft((s) => Math.max(0, s - 1));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [timedMode, questions.length, submittedAttempt, secondsLeft]);
+
   async function handleGenerateQuiz() {
     setGenerating(true);
     setSubmittedAttempt(null);
     setSentMissedMsg("");
+    setSentMissedDone(false);
+    setErrorMsg("");
     try {
       const res = await fetch(`/api/notebooks/${questId}/quiz`, {
         method: "POST",
@@ -60,12 +75,19 @@ export default function QuizPage() {
           count,
         }),
       });
-      const data = (await res.json()) as { questions?: QuizQuestion[]; source?: string };
+      const data = (await res.json()) as { questions?: QuizQuestion[]; source?: string; error?: string };
       if (res.ok && data.questions) {
         setQuestions(data.questions);
         setSelectedAnswers(new Array(data.questions.length).fill(-1));
         setQuizSource(data.source || "");
+        if (timedMode) {
+          setSecondsLeft(data.questions.length * 60);
+        }
+      } else {
+        setErrorMsg(data.error || "Could not generate quiz questions.");
       }
+    } catch {
+      setErrorMsg("Network error generating practice quiz.");
     } finally {
       setGenerating(false);
     }
@@ -74,6 +96,7 @@ export default function QuizPage() {
   async function handleSubmitQuiz() {
     if (questions.length === 0) return;
     setSubmitting(true);
+    setErrorMsg("");
     try {
       const res = await fetch(`/api/notebooks/${questId}/quiz`, {
         method: "POST",
@@ -86,31 +109,46 @@ export default function QuizPage() {
           selectedAnswers,
         }),
       });
-      const data = (await res.json()) as { attempt?: QuizAttemptRecord };
+      const data = (await res.json()) as { attempt?: QuizAttemptRecord; error?: string };
       if (res.ok && data.attempt) {
         setSubmittedAttempt(data.attempt);
         setAttempts((prev) => [data.attempt!, ...prev]);
+      } else {
+        setErrorMsg(data.error || "Could not grade quiz.");
       }
+    } catch {
+      setErrorMsg("Network error grading quiz.");
     } finally {
       setSubmitting(false);
     }
   }
 
   async function handleSendMissedToFlashcards() {
-    const res = await fetch(`/api/notebooks/${questId}/quiz`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "send_missed_to_flashcards",
-        questions,
-        selectedAnswers,
-      }),
-    });
-    const data = (await res.json()) as { addedCount?: number };
-    if (res.ok) {
-      setSentMissedMsg(
-        `Added ${data.addedCount ?? 0} missed question${data.addedCount === 1 ? "" : "s"} to your SM-2 Flashcard deck!`,
-      );
+    if (sentMissedDone) return;
+    setErrorMsg("");
+    try {
+      const res = await fetch(`/api/notebooks/${questId}/quiz`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "send_missed_to_flashcards",
+          questions,
+          selectedAnswers,
+        }),
+      });
+      const data = (await res.json()) as { addedCount?: number; error?: string };
+      if (res.ok) {
+        setSentMissedDone(true);
+        setSentMissedMsg(
+          data.addedCount
+            ? `Added ${data.addedCount} missed question${data.addedCount === 1 ? "" : "s"} to your SM-2 Flashcard deck!`
+            : "Missed items are already present in your SM-2 deck.",
+        );
+      } else {
+        setErrorMsg(data.error || "Could not export missed questions.");
+      }
+    } catch {
+      setErrorMsg("Network error adding missed flashcards.");
     }
   }
 
@@ -181,6 +219,27 @@ export default function QuizPage() {
             {generating ? "Generating..." : "⚡ Start Practice Quiz"}
           </button>
         </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <label className="flex items-center gap-2 font-label-mono text-xs font-bold uppercase cursor-pointer">
+            <input
+              type="checkbox"
+              checked={timedMode}
+              onChange={(e) => setTimedMode(e.target.checked)}
+              className="w-4 h-4 accent-primary"
+            />
+            Timed Exam Mode (1 min / question)
+          </label>
+          {timedMode && questions.length > 0 && !submittedAttempt && (
+            <span className={`font-label-mono text-sm font-bold px-3 py-1 border-2 border-black-border ${secondsLeft <= 30 ? "bg-pow text-white" : "bg-zap text-[#141414]"}`}>
+              ⏱ {Math.floor(secondsLeft / 60).toString().padStart(2, "0")}:{(secondsLeft % 60).toString().padStart(2, "0")}
+            </span>
+          )}
+        </div>
+        {errorMsg && (
+          <div className="border-2 border-black-border bg-pow text-white p-2.5 font-label-mono text-xs font-bold uppercase">
+            {errorMsg}
+          </div>
+        )}
       </Panel>
 
       {/* Active Quiz Runner */}
@@ -198,10 +257,11 @@ export default function QuizPage() {
                 {submittedAttempt.score < submittedAttempt.total && (
                   <button
                     type="button"
+                    disabled={sentMissedDone}
                     onClick={() => void handleSendMissedToFlashcards()}
-                    className="bg-[#141414] text-white font-label-mono text-xs uppercase font-bold px-4 py-2.5 border-2 border-black-border"
+                    className="bg-[#141414] text-white font-label-mono text-xs uppercase font-bold px-4 py-2.5 border-2 border-black-border disabled:opacity-50"
                   >
-                    + Add Missed Questions to Flashcards
+                    {sentMissedDone ? "✓ Missed Cards Synced" : "+ Add Missed Questions to Flashcards"}
                   </button>
                 )}
               </div>
@@ -303,24 +363,52 @@ export default function QuizPage() {
           </p>
         ) : (
           <div className="space-y-2">
-            {attempts.map((a) => (
-              <div
-                key={a.id}
-                className="border-2 border-black-border p-3 bg-surface flex flex-wrap items-center justify-between gap-2 font-label-mono text-xs"
-              >
-                <div>
-                  <strong className="uppercase">{a.subjectFilter === "all" ? "All Subjects" : a.subjectFilter}</strong>{" "}
-                  · {a.difficulty.toUpperCase()} · {new Date(a.createdAt).toLocaleDateString()}
+            {attempts.map((a) => {
+              const isOpen = expandedAttemptId === a.id;
+              return (
+                <div key={a.id} className="border-2 border-black-border bg-surface">
+                  <button
+                    type="button"
+                    onClick={() => setExpandedAttemptId(isOpen ? null : a.id)}
+                    className="w-full p-3 flex flex-wrap items-center justify-between gap-2 font-label-mono text-xs text-left hover:bg-surface-container"
+                  >
+                    <div>
+                      <strong className="uppercase">{a.subjectFilter === "all" ? "All Subjects" : a.subjectFilter}</strong>{" "}
+                      · {a.difficulty.toUpperCase()} · {new Date(a.createdAt).toLocaleDateString()}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`px-2.5 py-1 border border-black-border font-bold ${
+                          a.accuracyPct >= 75 ? "bg-streak text-[#141414]" : "bg-zap text-[#141414]"
+                        }`}
+                      >
+                        {a.score}/{a.total} ({a.accuracyPct}%)
+                      </span>
+                      <span className="font-bold">{isOpen ? "▲" : "▼"}</span>
+                    </div>
+                  </button>
+                  {isOpen && Array.isArray(a.questions) && (
+                    <div className="border-t-2 border-black-border p-3 space-y-2 bg-surface-container">
+                      {a.questions.map((q, qIdx) => {
+                        const picked = a.selectedAnswers?.[qIdx];
+                        const ok = picked === q.correctIndex;
+                        return (
+                          <div key={q.id || qIdx} className="text-xs border border-black-border bg-surface p-2 space-y-1">
+                            <div className="flex justify-between gap-2 font-bold">
+                              <span>Q{qIdx + 1}. {q.prompt}</span>
+                              <span className={ok ? "text-streak" : "text-error"}>{ok ? "✓ Correct" : "✕ Missed"}</span>
+                            </div>
+                            <div className="font-label-mono text-[11px] text-on-surface-variant">
+                              Answer: {q.options[q.correctIndex]} — {q.explanation}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-                <span
-                  className={`px-2.5 py-1 border border-black-border font-bold ${
-                    a.accuracyPct >= 75 ? "bg-streak text-[#141414]" : "bg-zap text-[#141414]"
-                  }`}
-                >
-                  {a.score}/{a.total} ({a.accuracyPct}%)
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </Panel>

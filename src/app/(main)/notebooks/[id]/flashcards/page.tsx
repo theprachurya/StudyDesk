@@ -13,6 +13,8 @@ export default function FlashcardsPage() {
   const [subjects, setSubjects] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [filterMode, setFilterMode] = useState<"due" | "all">("due");
+  const [subjectFilter, setSubjectFilter] = useState<string>("all");
+  const [showListView, setShowListView] = useState(false);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -53,14 +55,19 @@ export default function FlashcardsPage() {
   }, [questId]);
 
   const deckCards = useMemo(() => {
-    if (filterMode === "all") return cards;
-    return cards.filter((c) => {
-      const t = new Date(c.dueAt).getTime();
-      return !Number.isFinite(t) || t <= nowMs;
-    });
-  }, [cards, filterMode, nowMs]);
+    const byMode =
+      filterMode === "all"
+        ? cards
+        : cards.filter((c) => {
+            const t = new Date(c.dueAt).getTime();
+            return !Number.isFinite(t) || t <= nowMs;
+          });
+    if (subjectFilter === "all") return byMode;
+    return byMode.filter((c) => c.subject === subjectFilter);
+  }, [cards, filterMode, subjectFilter, nowMs]);
 
-  const activeCard = deckCards[currentIndex] || deckCards[0] || null;
+  const safeIndex = deckCards.length > 0 ? currentIndex % deckCards.length : 0;
+  const activeCard = deckCards[safeIndex] || null;
 
   const handleRate = useCallback(
     async (quality: Sm2Quality) => {
@@ -80,15 +87,28 @@ export default function FlashcardsPage() {
         }
         setNowMs(Date.now());
         setIsFlipped(false);
-        setCurrentIndex((prev) => (prev + 1 >= deckCards.length ? 0 : prev));
+        if (filterMode === "all") {
+          setCurrentIndex((prev) => (deckCards.length > 1 ? (prev + 1) % deckCards.length : 0));
+        } else {
+          setCurrentIndex((prev) => (prev >= Math.max(0, deckCards.length - 1) ? 0 : prev));
+        }
       } catch {
         setErrorMsg("Could not record SM-2 interval update.");
       } finally {
         setSubmitting(false);
       }
     },
-    [activeCard, submitting, questId, deckCards.length],
+    [activeCard, submitting, questId, deckCards.length, filterMode],
   );
+
+  async function handleDeleteCard(cardId: string) {
+    setCards((prev) => prev.filter((c) => c.id !== cardId));
+    setIsFlipped(false);
+    await fetch(
+      `/api/notebooks/${questId}/flashcards?cardId=${encodeURIComponent(cardId)}`,
+      { method: "DELETE" },
+    );
+  }
 
   // Space to flip, 1-4 to grade recall
   useEffect(() => {
@@ -202,6 +222,34 @@ export default function FlashcardsPage() {
           >
             All Cards ({cards.length})
           </button>
+          {subjects.length > 0 && (
+            <select
+              aria-label="Filter flashcards by subject"
+              value={subjectFilter}
+              onChange={(e) => {
+                setSubjectFilter(e.target.value);
+                setCurrentIndex(0);
+                setIsFlipped(false);
+              }}
+              className="border-4 border-black-border bg-surface px-2.5 py-1 font-label-mono text-xs uppercase font-bold"
+            >
+              <option value="all">All Subjects</option>
+              {subjects.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowListView((p) => !p)}
+            className={`px-3 py-1.5 border-4 border-black-border font-label-mono text-xs uppercase font-bold ${
+              showListView ? "bg-secondary text-white" : "bg-surface text-on-surface"
+            }`}
+          >
+            {showListView ? "Study View" : "Deck List"}
+          </button>
         </div>
 
         <div className="flex flex-wrap gap-2">
@@ -287,6 +335,38 @@ export default function FlashcardsPage() {
         <Panel color="var(--paper)" className="py-16 text-center">
           <p className="font-headline-lg text-2xl uppercase animate-pulse">Preparing SM-2 Active Recall Deck...</p>
         </Panel>
+      ) : showListView ? (
+        <div className="space-y-3">
+          {deckCards.length === 0 ? (
+            <Panel color="var(--paper)" className="p-8 text-center">
+              <p className="font-body-md font-bold">No cards match this filter.</p>
+            </Panel>
+          ) : (
+            deckCards.map((c) => (
+              <Panel key={c.id} color="var(--paper)" className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1 flex-1">
+                  <div className="flex flex-wrap gap-2 font-label-mono text-[11px]">
+                    <span className="bg-zap text-[#141414] border border-black-border px-2 py-0.5 font-bold uppercase">
+                      {c.subject}
+                    </span>
+                    <span className="text-on-surface-variant">
+                      Interval {c.intervalDays}d · Ease {c.easeFactor.toFixed(2)} · Rep {c.repetitions}
+                    </span>
+                  </div>
+                  <div className="font-headline-md text-base">{c.front}</div>
+                  <div className="font-body-md text-sm text-on-surface-variant">{c.back}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteCard(c.id)}
+                  className="border-2 border-black-border bg-error text-white px-3 py-1.5 font-label-mono text-xs uppercase font-bold shrink-0"
+                >
+                  Delete
+                </button>
+              </Panel>
+            ))
+          )}
+        </div>
       ) : !activeCard ? (
         <Panel color="var(--paper)" className="py-12 text-center border-4 border-black-border">
           <h2 className="font-display-xl text-3xl uppercase text-primary mb-2">Deck Caught Up!</h2>
@@ -296,7 +376,7 @@ export default function FlashcardsPage() {
           <button
             type="button"
             onClick={() => setFilterMode("all")}
-            className="bg-zap text-ink border-4 border-black-border px-5 py-2 font-headline-md uppercase brutal-shadow"
+            className="bg-zap text-[#141414] border-4 border-black-border px-5 py-2 font-headline-md uppercase brutal-shadow"
           >
             Browse All {cards.length} Cards
           </button>
@@ -317,7 +397,7 @@ export default function FlashcardsPage() {
                 {activeCard.subject}
               </span>
               <span>
-                Card {(currentIndex % deckCards.length) + 1} / {deckCards.length} · Ease {activeCard.easeFactor.toFixed(2)} · Rep {activeCard.repetitions}
+                Card {safeIndex + 1} / {deckCards.length} · Ease {activeCard.easeFactor.toFixed(2)} · Rep {activeCard.repetitions}
               </span>
             </div>
 
@@ -330,8 +410,42 @@ export default function FlashcardsPage() {
               </p>
             </div>
 
-            <div className="text-center font-label-mono text-xs uppercase text-on-surface-variant">
-              {isFlipped ? "Rate recall speed with keys 1 – 4 below" : "Tap card to reveal answer"}
+            <div className="flex items-center justify-between font-label-mono text-xs uppercase text-on-surface-variant">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsFlipped(false);
+                  setCurrentIndex((prev) => (prev - 1 + deckCards.length) % deckCards.length);
+                }}
+                className="border-2 border-black-border bg-surface-container px-2.5 py-1 font-bold hover:bg-zap hover:text-[#141414]"
+              >
+                ← Prev
+              </button>
+              <span>{isFlipped ? "Rate recall speed with keys 1 – 4 below" : "Tap card to reveal answer"}</span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleDeleteCard(activeCard.id);
+                  }}
+                  className="border-2 border-black-border bg-error text-white px-2 py-1 font-bold"
+                >
+                  Delete
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsFlipped(false);
+                    setCurrentIndex((prev) => (prev + 1) % deckCards.length);
+                  }}
+                  className="border-2 border-black-border bg-surface-container px-2.5 py-1 font-bold hover:bg-zap hover:text-[#141414]"
+                >
+                  Next →
+                </button>
+              </div>
             </div>
           </div>
 

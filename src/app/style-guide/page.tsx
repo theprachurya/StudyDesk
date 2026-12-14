@@ -33,7 +33,7 @@ export default function StyleGuide() {
           <p className="text-sm">These buttons use high-contrast outlines, flat offset shadows, and a glossy accent.</p>
           <div className="flex flex-wrap gap-4">
             <StickerButton color="var(--pow)">Pow (Red)</StickerButton>
-            <StickerButton color="var(--zap)">Zap (Yellow)</StickerButton>
+            <StickerButton color="var(--zap)" className="text-[#141414]">Zap (Yellow)</StickerButton>
             <StickerButton color="var(--bam)">Bam (Blue)</StickerButton>
             <StickerButton color="var(--combo)">Combo (Pink)</StickerButton>
             <StickerButton color="var(--paper)">Paper (Warm)</StickerButton>

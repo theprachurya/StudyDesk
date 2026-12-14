@@ -481,12 +481,16 @@ export function rescheduleMissedBlocks(
 
     const existing = next[destDate];
     const duration = Math.max(25, hhmmToMinutes(blk.end_time) - hhmmToMinutes(blk.start_time));
+    const usedStarts = new Set(existing.map((e) => hhmmToMinutes(e.start_time)));
     const lastEnd =
       existing.length > 0
         ? Math.max(...existing.map((e) => hhmmToMinutes(e.end_time)))
         : 9 * 60 - 10;
-    const startMin = Math.min(22 * 60, lastEnd + 10);
-    const endMin = Math.min(23 * 60 + 50, startMin + duration);
+    let startMin = Math.min(22 * 60, lastEnd + 10);
+    while (usedStarts.has(startMin) && startMin < 23 * 60 + 45) {
+      startMin += 15;
+    }
+    const endMin = Math.min(23 * 60 + 59, startMin + duration);
 
     next[destDate].push({
       start_time: minutesToHhmm(startMin),

@@ -154,7 +154,7 @@ export default function AuthPage() {
           </p>
           <DemoSignInButton
             label="⚡ Launch Instant Student Demo"
-            className="w-full bg-zap text-ink border-4 border-on-surface brutal-shadow py-3 px-4 font-headline-md uppercase text-sm hover:brightness-95 transition-all"
+            className="w-full bg-zap text-[#141414] border-4 border-on-surface brutal-shadow py-3 px-4 font-headline-md uppercase text-sm hover:brightness-95 transition-all"
           />
         </div>
 

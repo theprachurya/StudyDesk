@@ -61,12 +61,13 @@ export default function MindMapPage() {
   // Fetch mindmap and topics when selectedNotebookId changes
   useEffect(() => {
     if (!selectedNotebookId) return;
+    let ignore = false;
 
     async function loadMindmap() {
       setGenerating(true);
       try {
         const res = await fetch(`/api/notebooks/${selectedNotebookId}/topics`);
-        if (res.ok) {
+        if (res.ok && !ignore) {
           const data = await res.json();
           setMarkdown(data.markdown || "# Mind Map\n\n## Core Concepts\n- Topic 1");
           setTopics(data.topics || []);
@@ -74,12 +75,26 @@ export default function MindMapPage() {
       } catch (err) {
         console.error("Failed to fetch topics:", err);
       } finally {
-        setGenerating(false);
+        if (!ignore) setGenerating(false);
       }
     }
 
-    loadMindmap();
+    void loadMindmap();
+    return () => {
+      ignore = true;
+    };
   }, [selectedNotebookId]);
+
+  const handleDownloadMarkdown = () => {
+    if (!markdown) return;
+    const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "inkquest-mindmap.md";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const toggleTopic = (topic: string) => {
     setSelectedTopics((prev) =>
@@ -153,9 +168,9 @@ export default function MindMapPage() {
   }
 
   return (
-    <div className="flex-grow relative min-h-[calc(100vh-100px)] overflow-hidden w-full border-4 border-black-border shadow-[8px_8px_0px_0px_rgba(20,20,20,1)] bg-surface halftone-bg flex flex-col">
+    <div className="flex-grow relative h-[calc(100vh-140px)] min-h-[580px] overflow-hidden w-full border-4 border-black-border shadow-[8px_8px_0px_0px_var(--ink)] bg-surface halftone-bg flex flex-col">
       {/* Header Actions */}
-      <div className="absolute top-4 left-4 z-20 flex flex-wrap items-center gap-3">
+      <div className="relative z-20 flex flex-wrap items-center gap-3 p-4 border-b-4 border-black-border bg-surface-container shrink-0">
         <div className="bg-pow text-white font-headline-md px-4 py-2 border-4 border-black-border brutal-shadow -skew-x-2">
           Knowledge Map
         </div>
@@ -174,6 +189,7 @@ export default function MindMapPage() {
         </select>
 
         <button
+          type="button"
           onClick={() => {
             setSelectedTopics([]);
             setCanonicalName("");
@@ -183,10 +199,19 @@ export default function MindMapPage() {
         >
           Merge/Split Topics
         </button>
+
+        <button
+          type="button"
+          onClick={handleDownloadMarkdown}
+          disabled={!markdown}
+          className="bg-secondary text-white font-label-mono text-xs uppercase font-bold px-3.5 py-2 border-4 border-black-border brutal-shadow"
+        >
+          Export .MD
+        </button>
       </div>
 
       {/* Markmap Container */}
-      <div className="flex-1 w-full h-full cursor-grab active:cursor-grabbing p-12 pt-24 relative">
+      <div className="flex-1 w-full min-h-[460px] cursor-grab active:cursor-grabbing p-4 relative">
         {generating ? (
           <div className="absolute inset-0 flex items-center justify-center font-display-xl text-2xl animate-pulse text-primary bg-surface/80">
             Inking dynamic mind map...

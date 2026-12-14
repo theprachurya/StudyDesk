@@ -115,6 +115,9 @@ export async function PATCH(req: NextRequest) {
   try {
     const body = (await req.json()) as {
       id?: string;
+      courseName?: string;
+      courseCode?: string;
+      notebookId?: string;
       targetPct?: number;
       credits?: number;
       assessments?: AssessmentItem[];
@@ -126,7 +129,16 @@ export async function PATCH(req: NextRequest) {
     }
 
     const updates: Partial<GradeCourseRecord> = { updatedAt: new Date().toISOString() };
-    if (typeof body.targetPct === "number" && body.targetPct > 0 && body.targetPct <= 100) {
+    if (typeof body.courseName === "string" && body.courseName.trim()) {
+      updates.courseName = body.courseName.trim().slice(0, 100);
+    }
+    if (typeof body.courseCode === "string") {
+      updates.courseCode = body.courseCode.trim().toUpperCase().slice(0, 20);
+    }
+    if (typeof body.notebookId === "string") {
+      updates.notebookId = body.notebookId || undefined;
+    }
+    if (typeof body.targetPct === "number" && body.targetPct >= 1 && body.targetPct <= 100) {
       updates.targetPct = body.targetPct;
     }
     if (typeof body.credits === "number" && body.credits >= 0.5 && body.credits <= 12) {
@@ -147,7 +159,7 @@ export async function PATCH(req: NextRequest) {
     const client = await clientPromise;
     const col = client.db().collection<GradeCourseRecord>("gradeCourses");
     const res = await col.updateOne({ userId, id }, { $set: updates });
-    if (res.modifiedCount === 0) {
+    if (res.matchedCount === 0) {
       return NextResponse.json({ error: "Course not found" }, { status: 404 });
     }
 

@@ -108,7 +108,9 @@ export function splitTextIntoChunks(
       current = current ? `${current}\n\n${trimmed}` : trimmed;
     } else {
       if (current) chunks.push(current.trim());
-      const tail = overlap > 0 && current.length > overlap ? current.slice(-overlap).trim() : "";
+      const maxTail = Math.max(0, maxChars - trimmed.length - 2);
+      const tailLen = Math.min(overlap, maxTail);
+      const tail = tailLen > 0 && current.length > tailLen ? current.slice(-tailLen).trim() : "";
       current = tail ? `${tail}\n\n${trimmed}` : trimmed;
     }
   }
@@ -222,13 +224,23 @@ export function retrieveRelevantChunks(
     return candidates.slice(0, topK).map((c) => ({ ...c, score: 1 }));
   }
 
+  const qLower = query.trim().toLowerCase();
   const scored = candidates.map((c) => {
     const lower = c.content.toLowerCase();
+    const docWords = new Set(tokenize(c.content));
     let hits = 0;
+    let tfBoost = 0;
     for (const token of qTokens) {
-      if (lower.includes(token)) hits += 1;
+      if (docWords.has(token)) {
+        hits += 1.2;
+      } else if (lower.includes(token)) {
+        hits += 0.6;
+      }
+      const matches = lower.split(token).length - 1;
+      if (matches > 1) tfBoost += Math.min(0.3, (matches - 1) * 0.1);
     }
-    const score = hits / qTokens.length;
+    const phraseBoost = qLower.length >= 8 && lower.includes(qLower) ? 0.5 : 0;
+    const score = hits / qTokens.length + tfBoost + phraseBoost;
     return { ...c, score };
   });
 

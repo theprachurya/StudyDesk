@@ -82,9 +82,33 @@ export const authOptions: NextAuthOptions = {
   session: { strategy: "jwt" },
   pages: { signIn: "/auth" },
   callbacks: {
-    async jwt({ token, user }) {
+    async jwt({ token, user, account }) {
       if (user) {
-        token.sub = user.id;
+        if (account?.provider && account.provider !== "credentials" && user.email) {
+          const email = user.email.trim().toLowerCase();
+          try {
+            const client = await clientPromise;
+            const users = client.db().collection<CredentialUser & { oauthProvider?: string; createdAt?: Date; preferences?: Record<string, unknown> }>("users");
+            const existing = await users.findOne({ email });
+            if (existing?._id) {
+              token.sub = String(existing._id);
+            } else {
+              const { insertedId } = await users.insertOne({
+                email,
+                name: user.name ?? email.split("@")[0],
+                image: user.image ?? undefined,
+                oauthProvider: account.provider,
+                createdAt: new Date(),
+                preferences: { theme: "light", fontScale: 1, reducedMotion: false, soundOn: true, dailyGoalMinutes: 90 },
+              });
+              token.sub = String(insertedId);
+            }
+          } catch {
+            token.sub = user.id;
+          }
+        } else {
+          token.sub = user.id;
+        }
       }
       return token;
     },

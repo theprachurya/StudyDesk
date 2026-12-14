@@ -147,4 +147,38 @@ describe("LocalDB & Mongo guard behavior", () => {
       _id: "nb-9",
     });
   });
+
+  it("clones returned docs to prevent in-memory leaks, skips missing fields on $lt/$gt, matches array membership, and reports matchedCount", async () => {
+    const db = (await clientPromise).db();
+    const col = db.collection("test_edge_cases");
+    await col.deleteMany({});
+
+    await col.insertMany([
+      { _id: "e1", tags: ["Systems", "Algorithms"], score: 10 },
+      { _id: "e2", tags: ["Math"] }, // missing score
+    ]);
+
+    // Missing field must not satisfy $lt / $gt
+    const ltRows = await col.find({ score: { $lt: 50 } }).toArray();
+    assert.deepEqual(ltRows.map((r) => r._id), ["e1"]);
+
+    // Scalar query matches array element
+    const tagMatch = await col.find({ tags: "Algorithms" }).toArray();
+    assert.deepEqual(tagMatch.map((r) => r._id), ["e1"]);
+
+    // Mutating returned doc must not corrupt stored state
+    const doc = await col.findOne({ _id: "e1" });
+    assert.ok(doc);
+    (doc.tags as string[]).push("Corrupted");
+    const reread = await col.findOne({ _id: "e1" });
+    assert.deepEqual(reread?.tags, ["Systems", "Algorithms"]);
+
+    // matchedCount returned on updateOne
+    const upd = await col.updateOne({ _id: "e1" }, { $set: { score: 20 } });
+    assert.equal(upd.matchedCount, 1);
+    const miss = await col.updateOne({ _id: "missing" }, { $set: { score: 20 } });
+    assert.equal(miss.matchedCount, 0);
+
+    await col.deleteMany({});
+  });
 });

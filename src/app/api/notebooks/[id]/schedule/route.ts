@@ -5,6 +5,7 @@ import clientPromise, { buildNotebookIdQuery } from "@/lib/db";
 import { toLocalYyyyMmDd } from "@/lib/dates";
 import {
   addOrUpdateScheduleBlock,
+  blockCompletionKey,
   computePlanAnalytics,
   deleteScheduleBlock,
   isValidDate,
@@ -51,13 +52,14 @@ export async function POST(
         : {};
 
     let nextSchedule = currentSchedule;
+    let nextCompleted = Array.isArray(notebook.completedBlocks) ? [...notebook.completedBlocks] : [];
     let movedCount = 0;
 
     if (body.action === "reschedule_missed") {
       const todayStr = toLocalYyyyMmDd(new Date());
       const res = rescheduleMissedBlocks(
         currentSchedule,
-        Array.isArray(notebook.completedBlocks) ? notebook.completedBlocks : [],
+        nextCompleted,
         { endDate: notebook.endDate, offDays: notebook.offDays || [] },
         todayStr,
       );
@@ -81,34 +83,45 @@ export async function POST(
       if (!existing) {
         return NextResponse.json({ error: "Study block not found" }, { status: 404 });
       }
+      const oldKey = blockCompletionKey(body.date, existing.start_time, existing.subject);
+      const mergedBlock = body.block ? { ...existing, ...body.block } : existing;
       nextSchedule = addOrUpdateScheduleBlock(
         currentSchedule,
         body.targetDate,
-        body.block ? { ...existing, ...body.block } : existing,
+        mergedBlock,
         { date: body.date, index: body.index },
       );
+      nextCompleted = nextCompleted.filter((k) => k !== oldKey);
     } else if (body.action === "delete") {
       if (!body.date || typeof body.index !== "number") {
         return NextResponse.json({ error: "date and index required." }, { status: 400 });
       }
+      const target = currentSchedule[body.date]?.[body.index];
       nextSchedule = deleteScheduleBlock(currentSchedule, body.date, body.index);
+      if (target) {
+        const deletedKey = blockCompletionKey(body.date, target.start_time, target.subject);
+        const stillHasKey = (nextSchedule[body.date] || []).some(
+          (b) => blockCompletionKey(body.date!, b.start_time, b.subject) === deletedKey,
+        );
+        if (!stillHasKey) {
+          nextCompleted = nextCompleted.filter((k) => k !== deletedKey);
+        }
+      }
     } else {
       return NextResponse.json({ error: "Invalid schedule action" }, { status: 400 });
     }
 
     await notebooks.updateOne(buildNotebookIdQuery(userId, id), {
-      $set: { generatedSchedule: nextSchedule },
+      $set: { generatedSchedule: nextSchedule, completedBlocks: nextCompleted },
     });
 
-    const analytics = computePlanAnalytics(
-      nextSchedule,
-      Array.isArray(notebook.completedBlocks) ? notebook.completedBlocks : [],
-    );
+    const analytics = computePlanAnalytics(nextSchedule, nextCompleted);
 
     return NextResponse.json({
       ok: true,
       movedCount,
       schedule: nextSchedule,
+      completedBlocks: nextCompleted,
       analytics,
     });
   } catch (err) {

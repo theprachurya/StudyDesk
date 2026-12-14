@@ -27,6 +27,11 @@ interface VideoItem {
   thumbnail: string;
 }
 
+interface CuratedVideoSearch {
+  label: string;
+  url: string;
+}
+
 export default function PlanPage() {
   const params = useParams();
   const questId = params.id as string;
@@ -35,12 +40,16 @@ export default function PlanPage() {
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState<"list" | "calendar" | "raw">("list");
   const [videos, setVideos] = useState<VideoItem[]>([]);
+  const [curatedSearches, setCuratedSearches] = useState<CuratedVideoSearch[]>([]);
+  const [videoNotice, setVideoNotice] = useState("");
   const [loadingVideos, setLoadingVideos] = useState(false);
   const [activeVideoSubject, setActiveVideoSubject] = useState<string>("");
   const [repairing, setRepairing] = useState(false);
   const [rescheduling, setRescheduling] = useState(false);
   const [statusBanner, setStatusBanner] = useState("");
   const [completedBlocks, setCompletedBlocks] = useState<string[]>([]);
+  const [movingBlock, setMovingBlock] = useState<{ date: string; index: number } | null>(null);
+  const [moveTargetDate, setMoveTargetDate] = useState("");
 
   // Add study block form
   const [showAddBlock, setShowAddBlock] = useState(false);
@@ -78,14 +87,26 @@ export default function PlanPage() {
 
   async function fetchVideos(topic: string) {
     setLoadingVideos(true);
+    setVideoNotice("");
+    setCuratedSearches([]);
     try {
       const res = await fetch(`/api/videos?topic=${encodeURIComponent(topic)}`);
+      const data = (await res.json()) as {
+        videos?: VideoItem[];
+        curatedSearches?: CuratedVideoSearch[];
+        message?: string;
+        error?: string;
+      };
       if (res.ok) {
-        const data = (await res.json()) as { videos?: VideoItem[] };
         setVideos(data.videos || []);
+        setCuratedSearches(data.curatedSearches || []);
+        if (data.message) setVideoNotice(data.message);
+      } else {
+        setVideoNotice(data.error || "Unable to query YouTube right now.");
       }
     } catch (err) {
       console.error("Failed to fetch videos:", err);
+      setVideoNotice("Network error querying video search.");
     } finally {
       setLoadingVideos(false);
     }
@@ -187,9 +208,39 @@ export default function PlanPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "delete", date: dateStr, index }),
     });
-    const data = (await res.json()) as { schedule?: NotebookRecord["generatedSchedule"] };
+    const data = (await res.json()) as {
+      schedule?: NotebookRecord["generatedSchedule"];
+      completedBlocks?: string[];
+    };
     if (res.ok && data.schedule) {
       setNotebook((prev) => (prev ? { ...prev, generatedSchedule: data.schedule } : prev));
+      if (Array.isArray(data.completedBlocks)) setCompletedBlocks(data.completedBlocks);
+    }
+  }
+
+  async function handleMoveBlock(e: React.FormEvent) {
+    e.preventDefault();
+    if (!movingBlock || !moveTargetDate) return;
+    const res = await fetch(`/api/notebooks/${questId}/schedule`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "move",
+        date: movingBlock.date,
+        index: movingBlock.index,
+        targetDate: moveTargetDate,
+      }),
+    });
+    const data = (await res.json()) as {
+      schedule?: NotebookRecord["generatedSchedule"];
+      completedBlocks?: string[];
+    };
+    if (res.ok && data.schedule) {
+      setNotebook((prev) => (prev ? { ...prev, generatedSchedule: data.schedule } : prev));
+      if (Array.isArray(data.completedBlocks)) setCompletedBlocks(data.completedBlocks);
+      setStatusBanner(`Moved study block from ${movingBlock.date} to ${moveTargetDate}.`);
+      setMovingBlock(null);
+      setMoveTargetDate("");
     }
   }
 
@@ -361,6 +412,12 @@ export default function PlanPage() {
           >
             Export .ICS
           </a>
+          <a
+            href={`/api/notebooks/${questId}/cheatsheet`}
+            className="font-label-mono text-xs uppercase px-3 py-2 border-2 border-black-border bg-tertiary text-on-tertiary font-bold"
+          >
+            Cheat Sheet (.MD)
+          </a>
           <button
             onClick={handleRepairPlan}
             disabled={repairing}
@@ -520,7 +577,44 @@ export default function PlanPage() {
                                 </div>
                               </div>
 
-                              <div className="flex items-center gap-2 shrink-0">
+                              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                                {movingBlock?.date === dateStr && movingBlock.index === idx ? (
+                                  <form onSubmit={handleMoveBlock} className="flex items-center gap-1">
+                                    <input
+                                      type="date"
+                                      required
+                                      aria-label="Target reschedule date"
+                                      value={moveTargetDate}
+                                      onChange={(e) => setMoveTargetDate(e.target.value)}
+                                      className="border-2 border-black-border px-1.5 py-0.5 text-xs bg-surface font-mono"
+                                    />
+                                    <button
+                                      type="submit"
+                                      className="bg-secondary text-white font-label-mono text-[11px] px-2 py-1 border-2 border-black-border uppercase font-bold"
+                                    >
+                                      Move
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setMovingBlock(null)}
+                                      className="bg-surface border-2 border-black-border px-1.5 py-1 text-[11px] font-bold"
+                                    >
+                                      ✕
+                                    </button>
+                                  </form>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setMovingBlock({ date: dateStr, index: idx });
+                                      setMoveTargetDate(dateStr);
+                                    }}
+                                    title="Move block to another date"
+                                    className="border-2 border-black-border bg-surface text-on-surface px-2 py-1 font-label-mono text-xs font-bold hover:bg-zap hover:text-[#141414]"
+                                  >
+                                    Move
+                                  </button>
+                                )}
                                 <Link
                                   href={`/pomodoro?notebookId=${encodeURIComponent(questId)}&subject=${encodeURIComponent(item.subject)}&task=${encodeURIComponent(item.task)}`}
                                   className="bg-pow text-white font-label-mono text-xs uppercase font-bold px-2.5 py-1 border-2 border-black-border"
@@ -607,16 +701,17 @@ export default function PlanPage() {
             Scanning YouTube for {activeVideoSubject} videos...
           </div>
         ) : videos.length === 0 ? (
-          <Panel color="var(--paper)" className="text-center py-10 flex flex-col items-center">
-            <p className="font-body-md font-bold mb-4">
-              Search curated tutorials for {activeVideoSubject} (requires optional YOUTUBE_API_KEY, or search YouTube directly):
+          <Panel color="var(--paper)" className="text-center py-8 flex flex-col items-center gap-4">
+            <p className="font-body-md font-bold max-w-xl">
+              {videoNotice ||
+                `Find curated tutorials for ${activeVideoSubject} via YouTube API or open direct study search links:`}
             </p>
             <div className="flex flex-wrap gap-3 justify-center">
               <button
                 onClick={() => fetchVideos(activeVideoSubject)}
                 className="bg-zap text-[#141414] font-headline-md text-base py-2.5 px-5 border-4 border-black-border brutal-shadow uppercase -skew-x-2"
               >
-                Load API Video Recs
+                Load Video Recs
               </button>
               <a
                 href={`https://www.youtube.com/results?search_query=${encodeURIComponent(activeVideoSubject + " lecture tutorial")}`}
@@ -627,6 +722,21 @@ export default function PlanPage() {
                 Open YouTube Search ↗
               </a>
             </div>
+            {curatedSearches.length > 0 && (
+              <div className="w-full max-w-2xl grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2">
+                {curatedSearches.map((cs) => (
+                  <a
+                    key={cs.url}
+                    href={cs.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="border-2 border-black-border bg-surface p-3 text-left font-label-mono text-xs font-bold hover:bg-zap hover:text-[#141414] transition-colors"
+                  >
+                    {cs.label} ↗
+                  </a>
+                ))}
+              </div>
+            )}
           </Panel>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">

@@ -179,14 +179,20 @@ export async function POST(req: NextRequest) {
           { status: 400 },
         );
       }
-      if (!avatar.type.startsWith("image/")) {
-        return NextResponse.json({ error: "Avatar must be an image file." }, { status: 400 });
+      const allowedImageMimes = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"]);
+      if (!allowedImageMimes.has(avatar.type.toLowerCase())) {
+        return NextResponse.json(
+          { error: "Avatar must be a PNG, JPEG, WebP, or GIF image." },
+          { status: 400 },
+        );
       }
       const buffer = Buffer.from(await avatar.arrayBuffer());
       updateFields.avatarUrl = `data:${avatar.type};base64,${buffer.toString("base64")}`;
     }
 
-    await users.updateOne({ _id: userId }, { $set: updateFields }, { upsert: true });
+    if (Object.keys(updateFields).length > 0) {
+      await users.updateOne({ _id: userId }, { $set: updateFields }, { upsert: true });
+    }
     const updated = await users.findOne({ _id: userId });
 
     return NextResponse.json({

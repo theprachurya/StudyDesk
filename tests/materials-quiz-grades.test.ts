@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import zlib from "node:zlib";
 import { describe, it } from "node:test";
 import {
   extractKeyTermsAndTopics,
@@ -167,5 +168,112 @@ startxref
     const idx = edited["2026-11-03"].findIndex((b) => b.task === "Custom Review");
     const removed = deleteScheduleBlock(edited, "2026-11-03", idx);
     assert.ok(!removed["2026-11-03"].some((b) => b.task === "Custom Review"));
+  });
+
+  it("enforces maxChars chunk bounds, generates cloze questions from prose, avoids reschedule slot collisions, and parses DOCX archives", async () => {
+    // 1. Chunking must stay <= maxChars even with large paragraphs + overlap
+    const p1 = "A".repeat(120);
+    const p2 = "B".repeat(120);
+    const p3 = "C".repeat(120);
+    const boundedChunks = splitTextIntoChunks(`${p1}\n\n${p2}\n\n${p3}`, 140, 60);
+    for (const ch of boundedChunks) {
+      assert.ok(ch.length <= 140, `Chunk exceeded maxChars: ${ch.length}`);
+    }
+
+    // 2. Cloze generation from prose notes (no colons)
+    const proseQuiz = generateFallbackQuiz(
+      {
+        _id: "nb_prose",
+        title: "Distributed Systems",
+        subjects: ["Consensus"],
+        sourceNotes: [
+          "Randomized election timeouts resolve split-vote stalls in Raft clusters cleanly.",
+          "Lamport timestamps establish happened-before causal ordering across asynchronous replicas.",
+          "Write-ahead logging flushes sequential mutation records prior to page overwrites.",
+        ].join("\n"),
+      },
+      [],
+      [],
+      { count: 3 },
+    );
+    assert.equal(proseQuiz.length, 3);
+    assert.ok(proseQuiz.some((q) => q.prompt.includes("________")));
+
+    // 3. Minimal valid OOXML DOCX zip extraction
+    function buildMinimalDocx(documentXml: string): Buffer {
+      const files: Array<{ name: string; data: Buffer }> = [
+        {
+          name: "[Content_Types].xml",
+          data: Buffer.from('<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+        },
+        {
+          name: "_rels/.rels",
+          data: Buffer.from('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
+        },
+        { name: "word/document.xml", data: Buffer.from(documentXml) },
+      ];
+      const localParts: Buffer[] = [];
+      const centralParts: Buffer[] = [];
+      let offset = 0;
+      for (const f of files) {
+        const nameBuf = Buffer.from(f.name, "utf-8");
+        const crc = zlib.crc32(f.data);
+        const lh = Buffer.alloc(30);
+        lh.writeUInt32LE(0x04034b50, 0);
+        lh.writeUInt16LE(20, 4);
+        lh.writeUInt16LE(0, 8); // store
+        lh.writeUInt32LE(crc, 14);
+        lh.writeUInt32LE(f.data.length, 18);
+        lh.writeUInt32LE(f.data.length, 22);
+        lh.writeUInt16LE(nameBuf.length, 26);
+        localParts.push(lh, nameBuf, f.data);
+
+        const ch = Buffer.alloc(46);
+        ch.writeUInt32LE(0x02014b50, 0);
+        ch.writeUInt16LE(20, 4);
+        ch.writeUInt16LE(20, 6);
+        ch.writeUInt32LE(crc, 16);
+        ch.writeUInt32LE(f.data.length, 20);
+        ch.writeUInt32LE(f.data.length, 24);
+        ch.writeUInt16LE(nameBuf.length, 28);
+        ch.writeUInt32LE(offset, 42);
+        centralParts.push(ch, nameBuf);
+        offset += 30 + nameBuf.length + f.data.length;
+      }
+      const cd = Buffer.concat(centralParts);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(files.length, 8);
+      eocd.writeUInt16LE(files.length, 10);
+      eocd.writeUInt32LE(cd.length, 12);
+      eocd.writeUInt32LE(offset, 16);
+      return Buffer.concat([...localParts, cd, eocd]);
+    }
+
+    const docxBuf = buildMinimalDocx(
+      '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Binary DOCX Extraction Works</w:t></w:r></w:p></w:body></w:document>',
+    );
+    const docxText = await extractTextFromBuffer(docxBuf, "syllabus.docx");
+    assert.match(docxText, /Binary DOCX Extraction Works/);
+
+    // 4. Reschedule avoids 22:00 key collisions
+    const crowded = {
+      "2026-11-01": [
+        { start_time: "09:00", end_time: "10:00", subject: "Math", task: "T1" },
+        { start_time: "11:00", end_time: "12:00", subject: "Math", task: "T2" },
+        { start_time: "13:00", end_time: "14:00", subject: "Math", task: "T3" },
+      ],
+      "2026-11-02": [
+        { start_time: "21:30", end_time: "22:30", subject: "Math", task: "Late" },
+      ],
+    };
+    const { schedule: noCollide } = rescheduleMissedBlocks(
+      crowded,
+      [],
+      { endDate: "2026-11-02", offDays: [] },
+      "2026-11-02",
+    );
+    const keys = (noCollide["2026-11-02"] || []).map((b) => blockCompletionKey("2026-11-02", b.start_time, b.subject));
+    assert.equal(new Set(keys).size, keys.length);
   });
 });

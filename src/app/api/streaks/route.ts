@@ -42,7 +42,7 @@ export async function GET() {
     startOf28DaysAgo.setDate(startOf28DaysAgo.getDate() - 28);
     const startStr = toLocalYyyyMmDd(startOf28DaysAgo);
 
-    const [todayPomodoros, pastEvents, quizAttempts] = await Promise.all([
+    const [todayPomodoros, pastEvents, quizAttempts, userDoc] = await Promise.all([
       db
         .collection<PomodoroDoc>("pomodoroSessions")
         .find({
@@ -64,6 +64,9 @@ export async function GET() {
         .sort({ createdAt: -1 })
         .limit(20)
         .toArray(),
+      db
+        .collection<{ _id?: string; preferences?: { dailyGoalMinutes?: number } }>("users")
+        .findOne({ _id: userId }),
     ]);
 
     const focusSessions = todayPomodoros.filter((p) => p.mode === "focus").length;
@@ -106,6 +109,8 @@ export async function GET() {
           )
         : null;
 
+    const dailyGoalMinutes = userDoc?.preferences?.dailyGoalMinutes ?? 90;
+
     return NextResponse.json({
       stats: {
         wellnessScore,
@@ -116,6 +121,7 @@ export async function GET() {
         total28DayMinutes: Object.values(heatmap).reduce((a, b) => a + b, 0),
         avgQuizAccuracy,
         quizCount: quizAttempts.length,
+        dailyGoalMinutes,
       },
       heatmap,
       subjectBreakdown,
